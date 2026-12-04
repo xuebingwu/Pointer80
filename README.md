@@ -33,3 +33,18 @@ click + under Open at Login and select Pointer80 from Applications.
 Keep one installed copy and one login entry. Quit an older copy before
 opening a replacement. If Accessibility still refers to an older build,
 remove that entry, add the installed copy again, then quit and reopen it.
+
+## Build from source
+
+Requires the Xcode command line tools (`xcode-select --install`). From the repository root:
+
+```bash
+mkdir -p build/Pointer80.app/Contents/MacOS
+swiftc -O -target arm64-apple-macos13 Source/Pointer80.swift -o build/arm64
+swiftc -O -target x86_64-apple-macos13 Source/Pointer80.swift -o build/x86_64
+lipo -create build/arm64 build/x86_64 -output build/Pointer80.app/Contents/MacOS/Pointer80
+cp Source/Info.plist build/Pointer80.app/Contents/
+codesign --force --sign - build/Pointer80.app
+```
+
+`scripts/install.sh` and `scripts/uninstall.sh` install the app to `~/Applications` with a per-user login item (the script expects `Pointer80.app` next to it). `Source/` currently holds the 1.1.1 source; its `Info.plist` still says 1.1.1.
