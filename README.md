@@ -1,6 +1,6 @@
 # Pointer80
 
-macOS menu-bar app for the Q80 USB presenter receiver (ZY RMC, USB ID 25A7:1048). Tap the Q80 mouse button to left-click, hold and move to steer the cursor, and release to hide the pointer.
+macOS menu-bar app for the Q80 USB presenter receiver (ZY RMC, USB ID 25A7:1048, [Amazon link](https://www.amazon.com/dp/B07XHLPDVB?lv=shuf&channelId=600&ref_=pe_153780060_1227138240&plpRedirect=mhFallback&th=1)). Tap the Q80 mouse button to left-click, hold and move to steer the cursor, and release to hide the pointer.
 
 **Download:** [Pointer80-1.1.2.dmg](../../releases/latest) from Releases. Requires macOS 13 or later (Apple silicon or Intel).
 
@@ -28,11 +28,6 @@ again or move your Mac trackpad or another mouse to bring it back.
 ## Open at login
 In System Settings > General > Login Items (or Login Items & Extensions),
 click + under Open at Login and select Pointer80 from Applications.
-
-## If you already use Pointer80 or Q80Hold
-Keep one installed copy and one login entry. Quit an older copy before
-opening a replacement. If Accessibility still refers to an older build,
-remove that entry, add the installed copy again, then quit and reopen it.
 
 ## Build from source
 
