@@ -46,7 +46,20 @@ final class Q80Controller {
     private var attemptedMovementObserver = false
     private var movementTap: CFMachPort?
     private var movementTapSource: CFRunLoopSource?
-    private var gestures: [IOHIDDevice: Q80Gesture] = [:]
+    private final class Receiver {
+        let buffer: UnsafeMutablePointer<UInt8>
+        let bufferLength: Int
+        var gesture = Q80Gesture()
+
+        init(bufferLength: Int) {
+            self.bufferLength = bufferLength
+            buffer = .allocate(capacity: bufferLength)
+        }
+
+        deinit { buffer.deallocate() }
+    }
+
+    private var receivers: [IOHIDDevice: Receiver] = [:]
 
     enum ReceiverStatus {
         case waitingForAccessibility
@@ -131,17 +144,6 @@ final class Q80Controller {
 
         let context = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
 
-        IOHIDManagerRegisterInputReportCallback(
-            mgr,
-            { context, result, sender, _, reportID, report, reportLength in
-                guard result == kIOReturnSuccess, let context, let sender else { return }
-                let controller = Unmanaged<Q80Controller>.fromOpaque(context).takeUnretainedValue()
-                let device = Unmanaged<IOHIDDevice>.fromOpaque(sender).takeUnretainedValue()
-                controller.handleReport(from: device, reportID: reportID, report: report, length: reportLength)
-            },
-            context
-        )
-
         IOHIDManagerRegisterDeviceRemovalCallback(mgr, { context, _, _, device in
             guard let context else { return }
             let controller = Unmanaged<Q80Controller>.fromOpaque(context).takeUnretainedValue()
@@ -170,17 +172,15 @@ final class Q80Controller {
         // Device discovery does not imply exclusive access. Check each open
         // result so a permission failure cannot look like an active receiver.
         var openError: IOReturn?
-        for device in devices where gestures[device] == nil {
-            let result = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
-            if result == kIOReturnSuccess {
-                gestures[device] = Q80Gesture()
-            } else {
+        for device in devices where receivers[device] == nil {
+            let result = claim(device)
+            if result != kIOReturnSuccess {
                 openError = result
             }
         }
 
         if let openError { return .couldNotClaim(openError) }
-        guard !gestures.isEmpty else { return .disconnected }
+        guard !receivers.isEmpty else { return .disconnected }
         if movementTap == nil, CGPreflightListenEventAccess() || !attemptedMovementObserver {
             attemptedMovementObserver = true
             startMovementObserver()
@@ -188,15 +188,42 @@ final class Q80Controller {
         return .active
     }
 
+    private func claim(_ device: IOHIDDevice) -> IOReturn {
+        let result = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeSeizeDevice))
+        guard result == kIOReturnSuccess else { return result }
+
+        let reportedLength = IOHIDDeviceGetProperty(device, kIOHIDMaxInputReportSizeKey as CFString) as? NSNumber
+        let receiver = Receiver(bufferLength: max(reportedLength?.intValue ?? 0, 64))
+        receivers[device] = receiver
+        IOHIDDeviceRegisterInputReportCallback(
+            device, receiver.buffer, receiver.bufferLength,
+            Self.receiveReport, Unmanaged.passUnretained(self).toOpaque()
+        )
+        return kIOReturnSuccess
+    }
+
+    private static let receiveReport: IOHIDReportCallback = { context, result, sender, _, reportID, report, length in
+        guard result == kIOReturnSuccess, let context, let sender else { return }
+        let controller = Unmanaged<Q80Controller>.fromOpaque(context).takeUnretainedValue()
+        let device = Unmanaged<IOHIDDevice>.fromOpaque(sender).takeUnretainedValue()
+        controller.handleReport(from: device, reportID: reportID, report: report, length: length)
+    }
+
     private func release(_ device: IOHIDDevice) {
-        guard gestures.removeValue(forKey: device) != nil else { return }
-        IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
+        guard let receiver = receivers.removeValue(forKey: device) else { return }
+        withExtendedLifetime(receiver) {
+            IOHIDDeviceRegisterInputReportCallback(
+                device, receiver.buffer, receiver.bufferLength,
+                nil, Unmanaged.passUnretained(self).toOpaque()
+            )
+            IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
+        }
         showCursor()
     }
 
     func stop() {
         showCursor()
-        for device in Array(gestures.keys) { release(device) }
+        for device in Array(receivers.keys) { release(device) }
         attemptedMovementObserver = false
         if let source = movementTapSource {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes)
@@ -217,7 +244,7 @@ final class Q80Controller {
 
     private func handleReport(from device: IOHIDDevice, reportID: UInt32,
                               report: UnsafeMutablePointer<UInt8>, length: CFIndex) {
-        guard reportID == 4, length >= 4, var gesture = gestures[device] else { return }
+        guard reportID == 4, length >= 4, let receiver = receivers[device] else { return }
 
         let bytes = UnsafeBufferPointer(start: report, count: length)
 
@@ -231,9 +258,8 @@ final class Q80Controller {
 
         let dx = Int(Int8(bitPattern: bytes[2]))
         let dy = Int(Int8(bitPattern: bytes[3]))
-        let actions = gesture.update(held: mouseButtonHeld, dx: dx, dy: dy,
+        let actions = receiver.gesture.update(held: mouseButtonHeld, dx: dx, dy: dy,
                                      at: ProcessInfo.processInfo.systemUptime)
-        gestures[device] = gesture
         for action in actions {
             switch action {
             case .showCursor: showCursor()

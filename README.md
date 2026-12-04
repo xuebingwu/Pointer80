@@ -47,4 +47,4 @@ cp Source/Info.plist build/Pointer80.app/Contents/
 codesign --force --sign - build/Pointer80.app
 ```
 
-`scripts/install.sh` and `scripts/uninstall.sh` install the app to `~/Applications` with a per-user login item (the script expects `Pointer80.app` next to it). `Source/` currently holds the 1.1.1 source; its `Info.plist` still says 1.1.1.
+`scripts/install.sh` and `scripts/uninstall.sh` install the app to `~/Applications` with a per-user login item (the script expects `Pointer80.app` next to it).
