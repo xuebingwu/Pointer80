@@ -4,35 +4,75 @@ import IOKit.hid
 import ApplicationServices
 
 struct Q80Gesture {
+    static let tapDuration: TimeInterval = 0.3
+
     enum Action: Equatable {
-        case showCursor
+        case scheduleRestore
+        case restoreCursor
         case move(Int, Int)
         case hideCursor
         case click
     }
 
     private var pressedAt: TimeInterval?
+    private var restoredForPress = false
     private var moved = false
 
     mutating func update(held: Bool, dx: Int, dy: Int, at time: TimeInterval) -> [Action] {
         if held {
-            var actions: [Action] = []
-            if pressedAt == nil {
-                pressedAt = time
-                actions.append(.showCursor)
+            let justPressed = pressedAt == nil
+            if justPressed { pressedAt = time }
+
+            guard dx != 0 || dy != 0 else {
+                return justPressed ? [.scheduleRestore] : []
             }
-            if dx != 0 || dy != 0 {
-                moved = true
-                actions.append(.move(dx, dy))
-            }
-            return actions
+
+            moved = true
+            if restoreIfHeld() { return [.restoreCursor, .move(dx, dy)] }
+            return [.move(dx, dy)]
         }
 
         guard let pressedAt else { return [] }
         let didMove = moved
+        let isTap = !restoredForPress && time - pressedAt < Self.tapDuration
         self = Q80Gesture()
         if didMove { return [.hideCursor] }
-        return time - pressedAt <= 0.3 ? [.click] : []
+        return isTap ? [.click] : []
+    }
+
+    mutating func restoreIfHeld() -> Bool {
+        guard pressedAt != nil, !restoredForPress else { return false }
+        restoredForPress = true
+        return true
+    }
+}
+
+struct Q80PointerHistory {
+    private static let edgeMargin: CGFloat = 24
+    private var lastPoint: CGPoint?
+    private var lastDisplay: CGDirectDisplayID?
+
+    mutating func remember(_ point: CGPoint, on display: CGDirectDisplayID?) {
+        lastPoint = point
+        if let display { lastDisplay = display }
+    }
+
+    func destination(
+        current: CGPoint?,
+        mainDisplay: CGDirectDisplayID,
+        displayAt: (CGPoint) -> CGDirectDisplayID?,
+        activeBounds: (CGDirectDisplayID) -> CGRect?
+    ) -> CGPoint? {
+        if let point = lastPoint ?? current, let display = displayAt(point), let bounds = activeBounds(display) {
+            let distanceToEdge = min(point.x - bounds.minX, bounds.maxX - point.x,
+                                     point.y - bounds.minY, bounds.maxY - point.y)
+            return distanceToEdge > Self.edgeMargin ? point : CGPoint(x: bounds.midX, y: bounds.midY)
+        }
+
+        let bounds = lastDisplay.flatMap(activeBounds)
+            ?? current.flatMap(displayAt).flatMap(activeBounds)
+            ?? activeBounds(mainDisplay)
+        return bounds.map { CGPoint(x: $0.midX, y: $0.midY) }
     }
 }
 
@@ -50,6 +90,12 @@ final class Q80Controller {
         let buffer: UnsafeMutablePointer<UInt8>
         let bufferLength: Int
         var gesture = Q80Gesture()
+        var restoreTimer: Timer?
+
+        func cancelRestoreTimer() {
+            restoreTimer?.invalidate()
+            restoreTimer = nil
+        }
 
         init(bufferLength: Int) {
             self.bufferLength = bufferLength
@@ -67,6 +113,7 @@ final class Q80Controller {
         case couldNotClaim(IOReturn)
         case active
     }
+    private var pointerHistory = Q80PointerHistory()
     private var cursorHidden = false
     private lazy var backgroundCursorEnabled = Self.enableBackgroundCursor()
 
@@ -211,6 +258,7 @@ final class Q80Controller {
 
     private func release(_ device: IOHIDDevice) {
         guard let receiver = receivers.removeValue(forKey: device) else { return }
+        receiver.cancelRestoreTimer()
         withExtendedLifetime(receiver) {
             IOHIDDeviceRegisterInputReportCallback(
                 device, receiver.buffer, receiver.bufferLength,
@@ -258,20 +306,69 @@ final class Q80Controller {
 
         let dx = Int(Int8(bitPattern: bytes[2]))
         let dy = Int(Int8(bitPattern: bytes[3]))
+        if !mouseButtonHeld { receiver.cancelRestoreTimer() }
         let actions = receiver.gesture.update(held: mouseButtonHeld, dx: dx, dy: dy,
-                                     at: ProcessInfo.processInfo.systemUptime)
+                                              at: ProcessInfo.processInfo.systemUptime)
+        var restoredPoint: CGPoint?
         for action in actions {
             switch action {
-            case .showCursor: showCursor()
-            case let .move(dx, dy): moveCursor(dx: dx, dy: dy)
-            case .hideCursor: hideCursor()
-            case .click: clickCursor()
+            case .scheduleRestore:
+                scheduleRestore(for: receiver)
+            case .restoreCursor:
+                receiver.cancelRestoreTimer()
+                restoredPoint = restoreCursor()
+            case let .move(dx, dy):
+                moveCursor(dx: dx, dy: dy, from: restoredPoint)
+            case .hideCursor:
+                hideCursor()
+            case .click:
+                showCursor()
+                clickCursor()
             }
         }
     }
 
-    private func moveCursor(dx: Int, dy: Int) {
-        guard let current = CGEvent(source: nil)?.location else { return }
+    private func scheduleRestore(for receiver: Receiver) {
+        let timer = Timer(timeInterval: Q80Gesture.tapDuration, repeats: false) { [weak self, weak receiver] _ in
+            guard let receiver else { return }
+            receiver.restoreTimer = nil
+            if receiver.gesture.restoreIfHeld() {
+                _ = self?.restoreCursor()
+            }
+        }
+        receiver.restoreTimer = timer
+        RunLoop.main.add(timer, forMode: .default)
+    }
+
+    private func display(containing point: CGPoint) -> CGDirectDisplayID? {
+        var match: CGDirectDisplayID = 0
+        var count: UInt32 = 0
+        guard CGGetDisplaysWithPoint(point, 1, &match, &count) == .success, count > 0 else { return nil }
+        return match
+    }
+
+    private func restoreCursor() -> CGPoint? {
+        defer { showCursor() }
+
+        let current = CGEvent(source: nil)?.location
+        guard let target = pointerHistory.destination(
+            current: current,
+            mainDisplay: CGMainDisplayID(),
+            displayAt: display(containing:),
+            activeBounds: { display in
+                guard CGDisplayIsActive(display) != 0 else { return nil }
+                let bounds = CGDisplayBounds(display)
+                return bounds.isEmpty ? nil : bounds
+            }
+        ) else { return nil }
+
+        if target != current, CGWarpMouseCursorPosition(target) != .success { return nil }
+        pointerHistory.remember(target, on: display(containing: target))
+        return target
+    }
+
+    private func moveCursor(dx: Int, dy: Int, from restoredPoint: CGPoint?) {
+        guard let current = restoredPoint ?? CGEvent(source: nil)?.location else { return }
 
         let newPoint = CGPoint(
             x: current.x + CGFloat(dx) * sensitivity,
@@ -286,6 +383,7 @@ final class Q80Controller {
         ) else { return }
 
         post(event)
+        pointerHistory.remember(newPoint, on: display(containing: newPoint))
     }
 
     private func clickCursor() {
@@ -380,7 +478,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             message = "Q80 control unavailable (0x\(code))"
         case .active:
             active = true
-            message = "Q80 active. Tap to click, hold to move."
+            message = "Q80 active. Tap to click, hold to point."
         }
         receiverInfo.title = message
         statusItem.button?.toolTip = message

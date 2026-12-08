@@ -2,7 +2,7 @@
 
 macOS menu-bar app for the Q80 USB presenter receiver (ZY RMC, USB ID 25A7:1048, [Amazon link](https://www.amazon.com/dp/B07XHLPDVB?lv=shuf&channelId=600&ref_=pe_153780060_1227138240&plpRedirect=mhFallback&th=1)). Tap the Q80 mouse button to left-click, hold and move to steer the cursor, and release to hide the pointer.
 
-**Download:** [Pointer80-1.1.2.dmg](../../releases/latest) from Releases. Requires macOS 13 or later (Apple silicon or Intel).
+**Download** [Pointer80 1.1.5 for Mac](../../releases/download/v1.1.5/Pointer80-1.1.5.dmg). Requires macOS 13 or later (Apple silicon or Intel).
 
 ## Install
 1. Drag Pointer80 to Applications.
@@ -20,10 +20,13 @@ macOS menu-bar app for the Q80 USB presenter receiver (ZY RMC, USB ID 25A7:1048,
    > Privacy & Security > Input Monitoring, then quit and reopen it.
    Do the same if the Q80 works but the cursor stays visible on release.
 
+After upgrading, if macOS still asks for Accessibility access, remove the old Pointer80 entry and add the installed app again. Quit and reopen Pointer80 after granting access.
+
 ## Use the Q80 mouse button
-Tap without moving to left-click. Hold and move the remote to steer.
-Release after moving to hide the pointer. Press the Q80 mouse button
-again or move your Mac trackpad or another mouse to bring it back.
+- Tap the Q80 mouse button without moving to left-click at the current cursor location.
+- Hold the button for 300 milliseconds or move the remote while holding it to restore the last Q80 cursor position. If that position is off-screen or within 24 points of a display edge, the cursor moves to the center of the display.
+- Release after moving to hide the cursor. Move your trackpad or another mouse to bring it back.
+
 
 ## Open at login
 In System Settings > General > Login Items (or Login Items & Extensions),
